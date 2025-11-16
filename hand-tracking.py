@@ -14,7 +14,7 @@ screen_width, screen_height = pyautogui.size()
 cam_width, cam_height = 640, 480
 
 # Smoothing variables
-smoothing = 15
+smoothing = 7
 prev_x, prev_y = 0, 0
 
 # Click detection variables
@@ -22,12 +22,34 @@ click_threshold = 30  # Distance threshold for click detection
 click_cooldown = 0
 cooldown_frames = 10
 
+# Scroll detection variables
+scroll_mode = False
+prev_scroll_y = 0
+scroll_sensitivity = 2
+
 def get_finger_distance(landmark1, landmark2):
     """Calculate distance between two landmarks"""
     return np.sqrt((landmark1.x - landmark2.x)**2 + (landmark1.y - landmark2.y)**2)
 
+def count_fingers(landmarks):
+    """Count number of extended fingers"""
+    finger_tips = [8, 12, 16, 20]  # Index, Middle, Ring, Pinky
+    finger_pips = [6, 10, 14, 18]
+    
+    count = 0
+    # Check each finger (except thumb)
+    for tip, pip in zip(finger_tips, finger_pips):
+        if landmarks[tip].y < landmarks[pip].y:
+            count += 1
+    
+    # Check thumb separately
+    if landmarks[4].x < landmarks[3].x:  # For right hand
+        count += 1
+    
+    return count
+
 def main():
-    global prev_x, prev_y, click_cooldown
+    global prev_x, prev_y, click_cooldown, scroll_mode, prev_scroll_y
     
     # Initialize webcam
     cap = cv2.VideoCapture(0)
@@ -68,6 +90,34 @@ def main():
                     # Get landmarks
                     landmarks = hand_landmarks.landmark
                     
+                    # Count extended fingers
+                    finger_count = count_fingers(landmarks)
+                    
+                    # Check for scroll mode (2 fingers up = scroll mode)
+                    if finger_count == 2:
+                        scroll_mode = True
+                        middle_finger_tip = landmarks[12]
+                        
+                        # Get Y position
+                        scroll_y = middle_finger_tip.y * cam_height
+                        
+                        # Calculate scroll amount
+                        if prev_scroll_y != 0:
+                            scroll_delta = (prev_scroll_y - scroll_y) * scroll_sensitivity
+                            if abs(scroll_delta) > 5:  # Threshold to avoid jitter
+                                pyautogui.scroll(int(scroll_delta))
+                        
+                        prev_scroll_y = scroll_y
+                        
+                        # Visual feedback for scroll mode
+                        cv2.putText(frame, "SCROLL MODE", (10, 180),
+                                  cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
+                        cv2.circle(frame, (50, 50), 30, (0, 255, 255), -1)
+                        
+                    else:
+                        scroll_mode = False
+                        prev_scroll_y = 0
+                    
                     # Index finger tip (landmark 8)
                     index_finger_tip = landmarks[8]
                     
@@ -75,39 +125,43 @@ def main():
                     x = int(index_finger_tip.x * screen_width)
                     y = int(index_finger_tip.y * screen_height)
                     
-                    # Smooth mouse movement
-                    curr_x = prev_x + (x - prev_x) / smoothing
-                    curr_y = prev_y + (y - prev_y) / smoothing
-                    
-                    # Move mouse
-                    pyautogui.moveTo(curr_x, curr_y)
-                    
-                    # Update previous position
-                    prev_x, prev_y = curr_x, curr_y
+                    # Only move mouse if not in scroll mode
+                    if not scroll_mode:
+                        # Smooth mouse movement
+                        curr_x = prev_x + (x - prev_x) / smoothing
+                        curr_y = prev_y + (y - prev_y) / smoothing
+                        
+                        # Move mouse
+                        pyautogui.moveTo(curr_x, curr_y)
+                        
+                        # Update previous position
+                        prev_x, prev_y = curr_x, curr_y
                     
                     # Click detection: thumb tip and index finger tip distance
-                    thumb_tip = landmarks[4]
-                    index_tip = landmarks[8]
-                    
-                    # Calculate distance between thumb and index finger
-                    distance = get_finger_distance(thumb_tip, index_tip) * cam_width
-                    
-                    # Draw visual feedback for click gesture
-                    if distance < click_threshold:
-                        cv2.circle(frame, (50, 50), 30, (0, 255, 0), -1)
-                        cv2.putText(frame, "CLICK", (10, 100), 
-                                  cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                    # Only detect clicks when not in scroll mode
+                    if not scroll_mode:
+                        thumb_tip = landmarks[4]
+                        index_tip = landmarks[8]
                         
-                        # Perform click with cooldown
-                        if click_cooldown == 0:
-                            pyautogui.click()
-                            click_cooldown = cooldown_frames
-                    else:
-                        cv2.circle(frame, (50, 50), 30, (0, 0, 255), -1)
-                    
-                    # Display distance value
-                    cv2.putText(frame, f"Distance: {int(distance)}", (10, 150),
-                              cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                        # Calculate distance between thumb and index finger
+                        distance = get_finger_distance(thumb_tip, index_tip) * cam_width
+                        
+                        # Draw visual feedback for click gesture
+                        if distance < click_threshold:
+                            cv2.circle(frame, (50, 50), 30, (0, 255, 0), -1)
+                            cv2.putText(frame, "CLICK", (10, 100), 
+                                      cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                            
+                            # Perform click with cooldown
+                            if click_cooldown == 0:
+                                pyautogui.click()
+                                click_cooldown = cooldown_frames
+                        else:
+                            cv2.circle(frame, (50, 50), 30, (0, 0, 255), -1)
+                        
+                        # Display distance value
+                        cv2.putText(frame, f"Distance: {int(distance)}", (10, 150),
+                                  cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             
             # Decrease cooldown
             if click_cooldown > 0:
